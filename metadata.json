@@ -1,0 +1,6 @@
+{
+  "name": "Service Assistant",
+  "description": "AI Photo Editing Studio by Poran Studio — background change, enhancement, object removal, outfit change, style transfer, old photo restoration, and AI image generation.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
