@@ -1,0 +1,279 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- Primitive Helpers ---
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+    function incoming() {
+      return request.resource.data;
+    }
+    function existing() {
+      return resource.data;
+    }
+    function isSignedIn() {
+      return request.auth != null;
+    }
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+    function isOwner(userId) {
+      return isVerified() && request.auth.uid == userId;
+    }
+    function isAdmin() {
+      return isVerified() && (
+        request.auth.token.email == 'ismartporan@gmail.com' ||
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
+    // --- Entity Validation Blueprints ---
+    function isValidUser(data, uid) {
+      return data.keys().hasAll(['uid', 'email', 'displayName', 'role', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'email', 'displayName', 'role', 'createdAt', 'updatedAt'])
+        && data.uid is string && data.uid == uid && isValidId(data.uid)
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 200
+        && data.displayName is string && data.displayName.size() <= 120
+        && data.role in ['user', 'admin']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidWallet(data, uid) {
+      return data.keys().hasAll(['userId', 'balance', 'purchasedCredits', 'usedCredits', 'currency', 'updatedAt'])
+        && data.keys().hasOnly(['userId', 'balance', 'purchasedCredits', 'usedCredits', 'currency', 'updatedAt'])
+        && data.userId is string && data.userId == uid && isValidId(data.userId)
+        && data.balance is number && data.balance >= 0 && data.balance <= 10000000
+        && data.purchasedCredits is number && data.purchasedCredits >= 0 && data.purchasedCredits <= 10000000
+        && data.usedCredits is number && data.usedCredits >= 0 && data.usedCredits <= 10000000
+        && data.currency == 'BDT'
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidPackage(data, packageId) {
+      return data.keys().hasAll(['id', 'tier', 'nameBn', 'nameEn', 'priceBdt', 'credits', 'descriptionBn', 'descriptionEn', 'features', 'active', 'sortOrder', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'tier', 'nameBn', 'nameEn', 'priceBdt', 'credits', 'descriptionBn', 'descriptionEn', 'features', 'active', 'sortOrder', 'updatedAt'])
+        && data.id is string && data.id == packageId && isValidId(data.id)
+        && data.tier in ['starter', 'standard', 'premium', 'custom']
+        && data.nameBn is string && data.nameBn.size() >= 1 && data.nameBn.size() <= 80
+        && data.nameEn is string && data.nameEn.size() >= 1 && data.nameEn.size() <= 80
+        && data.priceBdt is number && data.priceBdt >= 0 && data.priceBdt <= 1000000
+        && data.credits is number && data.credits >= 0 && data.credits <= 1000000
+        && data.descriptionBn is string && data.descriptionBn.size() <= 240
+        && data.descriptionEn is string && data.descriptionEn.size() <= 240
+        && data.features is list && data.features.size() <= 8
+        && (data.features.size() == 0 || data.features[0] is string)
+        && data.active is bool
+        && data.sortOrder is number && data.sortOrder >= 0 && data.sortOrder <= 100
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidPayment(data, paymentId) {
+      return data.keys().hasAll(['paymentId', 'userId', 'userEmail', 'method', 'packageId', 'packageName', 'amountBdt', 'creditsToGrant', 'transactionRef', 'status', 'providerVerified', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['paymentId', 'userId', 'userEmail', 'method', 'packageId', 'packageName', 'amountBdt', 'creditsToGrant', 'transactionRef', 'network', 'token', 'status', 'providerVerified', 'adminNote', 'createdAt', 'updatedAt'])
+        && data.paymentId is string && data.paymentId == paymentId && isValidId(data.paymentId)
+        && data.userId is string && isValidId(data.userId)
+        && data.userEmail is string && data.userEmail.size() >= 3 && data.userEmail.size() <= 200
+        && data.method in ['bkash', 'nagad', 'binance']
+        && data.packageId is string && data.packageId.size() <= 64 && isValidId(data.packageId)
+        && data.packageName is string && data.packageName.size() >= 1 && data.packageName.size() <= 80
+        && data.amountBdt is number && data.amountBdt > 0 && data.amountBdt <= 1000000
+        && data.creditsToGrant is number && data.creditsToGrant > 0 && data.creditsToGrant <= 1000000
+        && data.transactionRef is string && data.transactionRef.size() >= 6 && data.transactionRef.size() <= 80 && data.transactionRef.matches('^[A-Z0-9\\-_]+$')
+        && data.paymentId == data.method + '_' + data.transactionRef
+        && (!('network' in data) || (data.network is string && data.network.size() <= 32))
+        && (!('token' in data) || (data.token is string && data.token.size() <= 16))
+        && (!('adminNote' in data) || (data.adminNote is string && data.adminNote.size() <= 300))
+        && data.status in ['pending', 'verifying', 'successful', 'failed', 'refunded']
+        && data.providerVerified is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidTransaction(data, txId) {
+      return data.keys().hasAll(['txId', 'userId', 'type', 'amountCredits', 'amountBdt', 'referenceId', 'description', 'createdAt'])
+        && data.keys().hasOnly(['txId', 'userId', 'type', 'amountCredits', 'amountBdt', 'referenceId', 'description', 'createdAt'])
+        && data.txId is string && data.txId == txId && isValidId(data.txId)
+        && data.userId is string && isValidId(data.userId)
+        && data.type in ['credit_purchase', 'credit_used', 'credit_refund', 'owner_free', 'adjustment']
+        && data.amountCredits is number && data.amountCredits >= -1000000 && data.amountCredits <= 1000000
+        && data.amountBdt is number && data.amountBdt >= 0 && data.amountBdt <= 1000000
+        && data.referenceId is string && data.referenceId.size() <= 128
+        && data.description is string && data.description.size() <= 240
+        && data.createdAt is timestamp;
+    }
+
+    function isValidAiUsage(data, usageId) {
+      return data.keys().hasAll(['usageId', 'userId', 'mode', 'quality', 'model', 'status', 'estimatedCostUsd', 'creditCharged', 'ownerFree', 'createdAt'])
+        && data.keys().hasOnly(['usageId', 'userId', 'mode', 'quality', 'model', 'status', 'estimatedCostUsd', 'creditCharged', 'ownerFree', 'createdAt'])
+        && data.usageId is string && data.usageId == usageId && isValidId(data.usageId)
+        && data.userId is string && isValidId(data.userId)
+        && data.mode is string && data.mode.size() >= 1 && data.mode.size() <= 40
+        && data.quality in ['normal', 'hd']
+        && data.model is string && data.model.size() >= 1 && data.model.size() <= 80
+        && data.status in ['success', 'failed', 'blocked_billing']
+        && data.estimatedCostUsd is number && data.estimatedCostUsd >= 0 && data.estimatedCostUsd <= 100
+        && data.creditCharged is number && data.creditCharged >= 0 && data.creditCharged <= 1000
+        && data.ownerFree is bool
+        && data.createdAt is timestamp;
+    }
+
+    function isValidPaymentSettings(data) {
+      return data.keys().hasAll(['bkashEnabled', 'nagadEnabled', 'binanceEnabled', 'bkashLabel', 'nagadLabel', 'aiNormalCreditCost', 'aiHdCreditCost', 'cryptoComplianceNoteBn', 'cryptoComplianceNoteEn', 'updatedAt'])
+        && data.keys().hasOnly(['bkashEnabled', 'nagadEnabled', 'binanceEnabled', 'bkashLabel', 'nagadLabel', 'aiNormalCreditCost', 'aiHdCreditCost', 'cryptoComplianceNoteBn', 'cryptoComplianceNoteEn', 'updatedAt'])
+        && data.bkashEnabled is bool
+        && data.nagadEnabled is bool
+        && data.binanceEnabled is bool
+        && data.bkashLabel is string && data.bkashLabel.size() <= 120
+        && data.nagadLabel is string && data.nagadLabel.size() <= 120
+        && data.aiNormalCreditCost is number && data.aiNormalCreditCost >= 0 && data.aiNormalCreditCost <= 1000
+        && data.aiHdCreditCost is number && data.aiHdCreditCost >= 0 && data.aiHdCreditCost <= 1000
+        && data.cryptoComplianceNoteBn is string && data.cryptoComplianceNoteBn.size() <= 400
+        && data.cryptoComplianceNoteEn is string && data.cryptoComplianceNoteEn.size() <= 400
+        && data.updatedAt is timestamp;
+    }
+
+    // --- /users/{userId} (PII Isolated) ---
+    match /users/{userId} {
+      allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if isAdmin();
+      allow create: if isValidId(userId)
+        && isValidUser(incoming(), userId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && isOwner(userId)
+        && incoming().email == request.auth.token.email
+        && incoming().role == 'user';
+      allow update: if isValidId(userId)
+        && isValidUser(incoming(), userId)
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() ||
+          (isOwner(userId) && incoming().role == existing().role && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'updatedAt']))
+        );
+      allow delete: if false;
+    }
+
+    // --- /wallets/{userId} (Zero self-crediting!) ---
+    match /wallets/{userId} {
+      allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if isAdmin();
+      allow create: if isValidId(userId)
+        && isValidWallet(incoming(), userId)
+        && incoming().updatedAt == request.time
+        && isOwner(userId)
+        && incoming().balance == 0
+        && incoming().purchasedCredits == 0
+        && incoming().usedCredits == 0;
+      allow update: if isValidId(userId)
+        && isValidWallet(incoming(), userId)
+        && incoming().userId == existing().userId
+        && incoming().updatedAt == request.time
+        && isAdmin()
+        && incoming().diff(existing()).affectedKeys().hasOnly(['balance', 'purchasedCredits', 'usedCredits', 'updatedAt']);
+      allow delete: if false;
+    }
+
+    // --- /packages/{packageId} ---
+    match /packages/{packageId} {
+      allow get, list: if isSignedIn();
+      allow create: if isValidId(packageId)
+        && isValidPackage(incoming(), packageId)
+        && incoming().updatedAt == request.time
+        && isAdmin();
+      allow update: if isValidId(packageId)
+        && isValidPackage(incoming(), packageId)
+        && incoming().id == existing().id
+        && incoming().updatedAt == request.time
+        && isAdmin()
+        && incoming().diff(existing()).affectedKeys().hasOnly(['tier', 'nameBn', 'nameEn', 'priceBdt', 'credits', 'descriptionBn', 'descriptionEn', 'features', 'active', 'sortOrder', 'updatedAt']);
+      allow delete: if false;
+    }
+
+    // --- /payments/{paymentId} (Anti-duplicate uppercase TxID + price lock + crypto blocked) ---
+    match /payments/{paymentId} {
+      allow get: if isValidId(paymentId) && isVerified() && (existing().userId == request.auth.uid || isAdmin());
+      allow list: if isVerified() && (existing().userId == request.auth.uid || isAdmin());
+      allow create: if isValidId(paymentId)
+        && isVerified()
+        && isValidPayment(incoming(), paymentId)
+        && incoming().userId == request.auth.uid
+        && incoming().userEmail == request.auth.token.email
+        && incoming().method in ['bkash', 'nagad']
+        && incoming().status == 'pending'
+        && incoming().providerVerified == false
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && !('adminNote' in incoming())
+        && exists(/databases/$(database)/documents/packages/$(incoming().packageId))
+        && get(/databases/$(database)/documents/packages/$(incoming().packageId)).data.active == true
+        && incoming().amountBdt == get(/databases/$(database)/documents/packages/$(incoming().packageId)).data.priceBdt
+        && incoming().creditsToGrant == get(/databases/$(database)/documents/packages/$(incoming().packageId)).data.credits;
+      allow update: if isValidId(paymentId)
+        && isValidPayment(incoming(), paymentId)
+        && incoming().paymentId == existing().paymentId
+        && incoming().userId == existing().userId
+        && incoming().userEmail == existing().userEmail
+        && incoming().method == existing().method
+        && incoming().packageId == existing().packageId
+        && incoming().transactionRef == existing().transactionRef
+        && incoming().amountBdt == existing().amountBdt
+        && incoming().creditsToGrant == existing().creditsToGrant
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && isAdmin()
+        && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'providerVerified', 'adminNote', 'updatedAt']);
+      allow delete: if false;
+    }
+
+    // --- /transactions/{txId} (Immutable ledger, Admin write only) ---
+    match /transactions/{txId} {
+      allow get: if isValidId(txId) && isVerified() && (existing().userId == request.auth.uid || isAdmin());
+      allow list: if isVerified() && (existing().userId == request.auth.uid || isAdmin());
+      allow create: if isValidId(txId)
+        && isValidTransaction(incoming(), txId)
+        && incoming().createdAt == request.time
+        && isAdmin();
+      allow update, delete: if false;
+    }
+
+    // --- /ai_usage/{usageId} ---
+    match /ai_usage/{usageId} {
+      allow get: if isValidId(usageId) && isVerified() && (existing().userId == request.auth.uid || isAdmin());
+      allow list: if isVerified() && (existing().userId == request.auth.uid || isAdmin());
+      allow create: if isValidId(usageId)
+        && isVerified()
+        && isValidAiUsage(incoming(), usageId)
+        && incoming().userId == request.auth.uid
+        && incoming().ownerFree == (isAdmin() ? incoming().ownerFree : false)
+        && incoming().createdAt == request.time;
+      allow update, delete: if false;
+    }
+
+    // --- /settings/{settingId} ---
+    match /settings/{settingId} {
+      allow get: if isValidId(settingId) && isSignedIn();
+      allow list: if false;
+      allow create, update: if isValidId(settingId)
+        && settingId == 'payment'
+        && isValidPaymentSettings(incoming())
+        && incoming().updatedAt == request.time
+        && isAdmin();
+      allow delete: if false;
+    }
+
+    // --- /admins/{adminUid} ---
+    match /admins/{adminUid} {
+      allow get: if isValidId(adminUid) && (isOwner(adminUid) || isAdmin());
+      allow list: if isAdmin();
+      allow create, update, delete: if isAdmin() && isValidId(adminUid);
+    }
+  }
+}

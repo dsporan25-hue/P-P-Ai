@@ -1,0 +1,172 @@
+{
+  "entities": {
+    "User": {
+      "title": "User Profile",
+      "description": "Authenticated PP AI user profile with PII isolated to owner and verified admin.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "email": { "type": "string", "format": "email", "maxLength": 200 },
+        "displayName": { "type": "string", "maxLength": 120 },
+        "role": { "type": "string", "enum": ["user", "admin"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "email", "displayName", "role", "createdAt", "updatedAt"]
+    },
+    "Wallet": {
+      "title": "User Wallet",
+      "description": "Per-user credit wallet; balances are strictly read-only to regular users and modified only by verified admin/server verification.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "balance": { "type": "number" },
+        "purchasedCredits": { "type": "number" },
+        "usedCredits": { "type": "number" },
+        "currency": { "type": "string", "enum": ["BDT"] },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "balance", "purchasedCredits", "usedCredits", "currency", "updatedAt"]
+    },
+    "Package": {
+      "title": "Credit Package",
+      "description": "Configurable credit packages managed by the verified Owner/Admin.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "tier": { "type": "string", "enum": ["starter", "standard", "premium", "custom"] },
+        "nameBn": { "type": "string", "maxLength": 80 },
+        "nameEn": { "type": "string", "maxLength": 80 },
+        "priceBdt": { "type": "number" },
+        "credits": { "type": "number" },
+        "descriptionBn": { "type": "string", "maxLength": 240 },
+        "descriptionEn": { "type": "string", "maxLength": 240 },
+        "features": { "type": "array" },
+        "active": { "type": "boolean" },
+        "sortOrder": { "type": "number" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "tier", "nameBn", "nameEn", "priceBdt", "credits", "descriptionBn", "descriptionEn", "features", "active", "sortOrder", "updatedAt"]
+    },
+    "Payment": {
+      "title": "Payment Record",
+      "description": "Payment submission with deterministic method_txRef ID preventing duplicate transaction claims.",
+      "type": "object",
+      "properties": {
+        "paymentId": { "type": "string", "minLength": 3, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "userEmail": { "type": "string", "format": "email", "maxLength": 200 },
+        "method": { "type": "string", "enum": ["bkash", "nagad", "binance"] },
+        "packageId": { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "packageName": { "type": "string", "maxLength": 80 },
+        "amountBdt": { "type": "number" },
+        "creditsToGrant": { "type": "number" },
+        "transactionRef": { "type": "string", "minLength": 6, "maxLength": 80, "pattern": "^[A-Za-z0-9\\-_]+$" },
+        "network": { "type": "string", "maxLength": 32 },
+        "token": { "type": "string", "maxLength": 16 },
+        "status": { "type": "string", "enum": ["pending", "verifying", "successful", "failed", "refunded"] },
+        "providerVerified": { "type": "boolean" },
+        "adminNote": { "type": "string", "maxLength": 300 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["paymentId", "userId", "userEmail", "method", "packageId", "packageName", "amountBdt", "creditsToGrant", "transactionRef", "status", "providerVerified", "createdAt", "updatedAt"]
+    },
+    "Transaction": {
+      "title": "Wallet Transaction",
+      "description": "Immutable ledger entry for credit purchases, consumption, refunds, and owner-free edits.",
+      "type": "object",
+      "properties": {
+        "txId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "type": { "type": "string", "enum": ["credit_purchase", "credit_used", "credit_refund", "owner_free", "adjustment"] },
+        "amountCredits": { "type": "number" },
+        "amountBdt": { "type": "number" },
+        "referenceId": { "type": "string", "maxLength": 128 },
+        "description": { "type": "string", "maxLength": 240 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["txId", "userId", "type", "amountCredits", "amountBdt", "referenceId", "description", "createdAt"]
+    },
+    "AiUsage": {
+      "title": "AI Usage Log",
+      "description": "Tracks AI photo edit attempts, status, quality, and estimated cost for Admin Dashboard metrics.",
+      "type": "object",
+      "properties": {
+        "usageId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "mode": { "type": "string", "maxLength": 40 },
+        "quality": { "type": "string", "enum": ["normal", "hd"] },
+        "model": { "type": "string", "maxLength": 80 },
+        "status": { "type": "string", "enum": ["success", "failed", "blocked_billing"] },
+        "estimatedCostUsd": { "type": "number" },
+        "creditCharged": { "type": "number" },
+        "ownerFree": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["usageId", "userId", "mode", "quality", "model", "status", "estimatedCostUsd", "creditCharged", "ownerFree", "createdAt"]
+    },
+    "PaymentSettings": {
+      "title": "Payment Settings",
+      "description": "Public-safe payment configuration toggles controlled exclusively by Admin. Zero secrets stored here.",
+      "type": "object",
+      "properties": {
+        "bkashEnabled": { "type": "boolean" },
+        "nagadEnabled": { "type": "boolean" },
+        "binanceEnabled": { "type": "boolean" },
+        "bkashLabel": { "type": "string", "maxLength": 120 },
+        "nagadLabel": { "type": "string", "maxLength": 120 },
+        "aiNormalCreditCost": { "type": "number" },
+        "aiHdCreditCost": { "type": "number" },
+        "cryptoComplianceNoteBn": { "type": "string", "maxLength": 400 },
+        "cryptoComplianceNoteEn": { "type": "string", "maxLength": 400 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["bkashEnabled", "nagadEnabled", "binanceEnabled", "bkashLabel", "nagadLabel", "aiNormalCreditCost", "aiHdCreditCost", "cryptoComplianceNoteBn", "cryptoComplianceNoteEn", "updatedAt"]
+    },
+    "AdminMarker": {
+      "title": "Admin Role Marker",
+      "description": "Server/owner-managed allowlist of admin UIDs.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "addedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "addedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/User" },
+      "description": "User profiles; PII strictly restricted to document owner and verified admin."
+    },
+    "/wallets/{userId}": {
+      "schema": { "$ref": "#/entities/Wallet" },
+      "description": "Per-user credit balances; owner can initialize only at zero balance, updates restricted to verified admin."
+    },
+    "/packages/{packageId}": {
+      "schema": { "$ref": "#/entities/Package" },
+      "description": "Configurable Starter/Standard/Premium/Custom credit packages."
+    },
+    "/payments/{paymentId}": {
+      "schema": { "$ref": "#/entities/Payment" },
+      "description": "Payment records keyed by normalized method_transactionRef to prevent duplicate claims."
+    },
+    "/transactions/{txId}": {
+      "schema": { "$ref": "#/entities/Transaction" },
+      "description": "Immutable credit and payment transaction ledger."
+    },
+    "/ai_usage/{usageId}": {
+      "schema": { "$ref": "#/entities/AiUsage" },
+      "description": "AI API usage and cost records."
+    },
+    "/settings/{settingId}": {
+      "schema": { "$ref": "#/entities/PaymentSettings" },
+      "description": "Admin-managed non-secret payment and credit settings."
+    },
+    "/admins/{adminUid}": {
+      "schema": { "$ref": "#/entities/AdminMarker" },
+      "description": "Additional admin UID markers readable/writable only by verified owner/admin."
+    }
+  }
+}

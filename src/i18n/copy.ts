@@ -4,8 +4,12 @@ export interface CopyBundle {
   brand: string;
   navStudio: string;
   navCreate: string;
+  navWallet: string;
+  navAdmin: string;
   navCapabilities: string;
   navUploadCta: string;
+  signInBtn: string;
+  signOutBtn: string;
   heroEyebrow: string;
   heroTitle: string;
   heroLead: string;
@@ -61,12 +65,16 @@ export interface CopyBundle {
 
 export const COPY: Record<Language, CopyBundle> = {
   bn: {
-    brand: 'Service Assistant',
+    brand: 'PP AI',
     navStudio: 'এডিট স্টুডিও',
     navCreate: 'নতুন ছবি',
+    navWallet: 'ওয়ালেট',
+    navAdmin: 'অ্যাডমিন',
     navCapabilities: 'ফিচারসমূহ',
     navUploadCta: 'ছবি আপলোড',
-    heroEyebrow: 'Poran Studio · Phase 1',
+    signInBtn: 'সাইন ইন',
+    signOutBtn: 'সাইন আউট',
+    heroEyebrow: 'Poran Studio · Poran Photo AI',
     heroTitle: 'AI দিয়ে ছবি এডিট ও তৈরি করুন',
     heroLead: 'গ্যালারি থেকে ছবি আপলোড করুন, নিজের ভাষায় নির্দেশ লিখুন, সরাসরি নতুন এডিটেড ছবি পান।',
     toolsHeading: '১. কাজের ধরন বেছে নিন',
@@ -110,21 +118,25 @@ export const COPY: Record<Language, CopyBundle> = {
     retryBtn: 'আবার চেষ্টা করুন',
     capabilitiesHeading: '৭টি বাস্তব AI ফটো এডিটিং সুবিধা',
     capabilitiesSub: 'সবগুলো টুল সরাসরি সার্ভার-সাইড AI ইমেজ ইঞ্জিনের সাথে যুক্ত। কোনো ভুয়া বা ডেমো ফলাফল দেখানো হয় না।',
-    footerBrand: 'Service Assistant',
+    footerBrand: 'PP AI (Poran Photo AI)',
     footerCredit: 'Developed by Poran Studio',
-    footerNote: 'Phase 1: শুধু AI Photo Editing Service সংযুক্ত আছে।',
+    footerNote: 'AI Photo Editing Studio · Unified Wallet (bKash, Nagad · Crypto Compliance-Disabled)।',
     validationNoPhoto: 'এডিটিং শুরু করতে অনুগ্রহ করে আগে গ্যালারি থেকে একটি ছবি আপলোড করুন।',
     validationNoPrompt: 'ছবিতে কী পরিবর্তন চান তা অনুগ্রহ করে নির্দেশনা বক্সে লিখুন।',
     offlineNotice: 'আপনি বর্তমানে অফলাইনে আছেন। AI এডিটিংয়ের জন্য ইন্টারনেট সংযোগ প্রয়োজন।',
     keyMissingNotice: 'সার্ভারে GEMINI_API_KEY যুক্ত না থাকা পর্যন্ত লাইভ AI এডিটিং চালু হবে না।',
   },
   en: {
-    brand: 'Service Assistant',
+    brand: 'PP AI',
     navStudio: 'Edit Studio',
     navCreate: 'Create Image',
+    navWallet: 'Wallet',
+    navAdmin: 'Admin',
     navCapabilities: 'Features',
     navUploadCta: 'Upload Photo',
-    heroEyebrow: 'Poran Studio · Phase 1',
+    signInBtn: 'Sign In',
+    signOutBtn: 'Sign Out',
+    heroEyebrow: 'Poran Studio · Poran Photo AI',
     heroTitle: 'Edit and create photos with AI',
     heroLead: 'Upload a photo from your gallery, describe what you want in your own language, and get a fresh edited image directly.',
     toolsHeading: '1. Choose a tool',
@@ -168,9 +180,9 @@ export const COPY: Record<Language, CopyBundle> = {
     retryBtn: 'Try Again',
     capabilitiesHeading: '7 real AI photo editing capabilities',
     capabilitiesSub: 'Every tool connects directly to the server-side AI image engine with no placeholder outputs.',
-    footerBrand: 'Service Assistant',
+    footerBrand: 'PP AI (Poran Photo AI)',
     footerCredit: 'Developed by Poran Studio',
-    footerNote: 'Phase 1 includes AI Photo Editing Service only.',
+    footerNote: 'AI Photo Editing Studio · Unified Wallet (bKash, Nagad · Crypto Compliance-Disabled).',
     validationNoPhoto: 'Please upload a photo from your gallery before editing.',
     validationNoPrompt: 'Please describe the edit or image you want in the instructions box.',
     offlineNotice: 'You appear to be offline. An internet connection is required for AI editing.',

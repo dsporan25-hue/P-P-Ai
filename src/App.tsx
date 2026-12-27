@@ -1,13 +1,22 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { AlertTriangle, WifiOff } from 'lucide-react';
+import { onAuthStateChanged, signInWithPopup, signOut, type User } from 'firebase/auth';
+import { AlertTriangle, LogOut, ShieldCheck, Wallet, WifiOff } from 'lucide-react';
+import { AdminDashboardView } from './components/AdminDashboardView';
 import { CapabilitiesSection } from './components/CapabilitiesSection';
 import { FullscreenViewer } from './components/FullscreenViewer';
 import { ImageUploader } from './components/ImageUploader';
 import { PreviewCanvas } from './components/PreviewCanvas';
 import { ToolSelector } from './components/ToolSelector';
-import { TopBar } from './components/TopBar';
+import { TopBar, type AppView } from './components/TopBar';
+import { WalletView } from './components/WalletView';
 import { getEditingMode } from './data/editingModes';
 import { COPY, type Language } from './i18n/copy';
+import { auth, googleProvider, testFirestoreConnection } from './lib/firebase';
+import {
+  ensureUserAndWallet,
+  fetchWallet,
+  recordAiUsageLog,
+} from './services/walletService';
 import {
   ALLOWED_ASPECT_RATIOS,
   MAX_PROMPT_LENGTH,
@@ -18,6 +27,7 @@ import {
   type ProviderCapabilities,
   type QualityTier,
 } from './shared/types';
+import type { AuthSessionResponse, WalletDoc } from './shared/walletTypes';
 import {
   downloadImageFromDataUrl,
   saveToPhoneGallery,
@@ -30,6 +40,7 @@ import {
   type CompressedImagePayload,
 } from './utils/imageCompression';
 import { buildOutputFilename } from './utils/imageMath';
+import { canAffordAiEdit } from './utils/paymentRules';
 
 interface UIError {
   messageBn: string;
@@ -39,10 +50,18 @@ interface UIError {
 
 export default function App() {
   const [language, setLanguage] = useState<Language>('bn');
+  const [activeView, setActiveView] = useState<AppView>('studio');
   const [activeModeId, setActiveModeId] = useState<EditModeId>('background');
   const [quality, setQuality] = useState<QualityTier>('normal');
   const [aspectRatio, setAspectRatio] = useState<AspectRatioOption>('1:1');
   const [prompt, setPrompt] = useState('');
+
+  // Firebase Auth & Wallet state (isOwner is strictly set by server /api/auth/session)
+  const [user, setUser] = useState<User | null>(null);
+  const [authReady, setAuthReady] = useState(false);
+  const [isOwner, setIsOwner] = useState(false);
+  const [wallet, setWallet] = useState<WalletDoc | null>(null);
+  const [authNotice, setAuthNotice] = useState<{ ok: boolean; text: string } | null>(null);
 
   const [sourceImage, setSourceImage] = useState<CompressedImagePayload | null>(null);
   const [isCompressing, setIsCompressing] = useState(false);
@@ -85,6 +104,52 @@ export default function App() {
       window.removeEventListener('online', onOnline);
       window.removeEventListener('offline', onOffline);
     };
+  }, []);
+
+  useEffect(() => {
+    void testFirestoreConnection();
+
+    const unsubscribe = onAuthStateChanged(auth, async (nextUser) => {
+      setUser(nextUser);
+      setAuthReady(true);
+
+      if (!nextUser) {
+        setIsOwner(false);
+        setWallet(null);
+        setActiveView((prev) => (prev === 'admin' ? 'studio' : prev));
+        return;
+      }
+
+      try {
+        const idToken = await nextUser.getIdToken();
+        const sessionRes = await fetch('/api/auth/session', {
+          headers: { Authorization: `Bearer ${idToken}` },
+        });
+        if (sessionRes.ok) {
+          const session = (await sessionRes.json()) as AuthSessionResponse;
+          setIsOwner(Boolean(session.authenticated && session.isOwner));
+          if (!session.isOwner) {
+            setActiveView((prev) => (prev === 'admin' ? 'studio' : prev));
+          }
+        } else {
+          setIsOwner(false);
+        }
+      } catch {
+        setIsOwner(false);
+      }
+
+      if (nextUser.emailVerified) {
+        try {
+          await ensureUserAndWallet(nextUser);
+          const nextWallet = await fetchWallet(nextUser.uid);
+          setWallet(nextWallet);
+        } catch {
+          // Non-fatal on boot; WalletView shows explicit retry state.
+        }
+      }
+    });
+
+    return () => unsubscribe();
   }, []);
 
   useEffect(() => {
@@ -131,12 +196,47 @@ export default function App() {
     }
   };
 
+  const handleSignIn = async () => {
+    setAuthNotice(null);
+    try {
+      await signInWithPopup(auth, googleProvider);
+    } catch (err) {
+      const code = (err as { code?: string })?.code ?? '';
+      if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
+        return;
+      }
+      setAuthNotice({
+        ok: false,
+        text:
+          language === 'bn'
+            ? 'Google সাইন ইন সম্পন্ন হয়নি। পপ-আপ অনুমতি পরীক্ষা করে আবার চেষ্টা করুন।'
+            : 'Google sign-in did not complete. Please allow pop-ups and try again.',
+      });
+    }
+  };
+
+  const handleSignOut = async () => {
+    setAuthNotice(null);
+    try {
+      await signOut(auth);
+      setActiveView('studio');
+    } catch {
+      setAuthNotice({
+        ok: false,
+        text: language === 'bn' ? 'সাইন আউট করা যায়নি।' : 'Could not sign out right now.',
+      });
+    }
+  };
+
   const handleTriggerUpload = () => {
+    setActiveView('studio');
     if (!activeMode.requiresImage) {
       setActiveModeId('background');
     }
-    scrollToStudio();
-    window.setTimeout(() => fileInputRef.current?.click(), 80);
+    window.setTimeout(() => {
+      scrollToStudio();
+      fileInputRef.current?.click();
+    }, 80);
   };
 
   const handleFileSelected = async (file: File) => {
@@ -229,6 +329,25 @@ export default function App() {
       return;
     }
 
+    const creditCost = quality === 'hd' ? 2 : 1;
+    if (
+      user &&
+      user.emailVerified &&
+      wallet &&
+      !canAffordAiEdit({
+        isOwner,
+        availableBalance: wallet.balance,
+        creditCost,
+      })
+    ) {
+      setError({
+        messageBn: `এই ${quality === 'hd' ? 'HD' : 'Normal'} কাজের জন্য ${creditCost} ক্রেডিট প্রয়োজন। আপনার বর্তমান ব্যালেন্স ${wallet.balance} ক্রেডিট — অনুগ্রহ করে ওয়ালেট থেকে প্যাকেজ কিনুন।`,
+        messageEn: `This ${quality === 'hd' ? 'HD' : 'Normal'} request requires ${creditCost} credit(s). Your current balance is ${wallet.balance}. Please top up in Wallet.`,
+        retryable: false,
+      });
+      return;
+    }
+
     const controller = new AbortController();
     abortRef.current = controller;
     setIsProcessing(true);
@@ -257,9 +376,19 @@ export default function App() {
               mimeType: sourceImage!.mimeType,
             };
 
+      const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+      if (user) {
+        try {
+          const idToken = await user.getIdToken();
+          headers.Authorization = `Bearer ${idToken}`;
+        } catch {
+          // Proceed without token; server treats request as unauthenticated.
+        }
+      }
+
       const response = await fetch(endpoint, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers,
         body: JSON.stringify(payload),
         signal: controller.signal,
       });
@@ -268,6 +397,18 @@ export default function App() {
 
       if (!response.ok) {
         const apiError = (body as APIErrorPayload | null)?.error;
+        if (user && user.emailVerified) {
+          void recordAiUsageLog({
+            uid: user.uid,
+            mode: activeMode.id,
+            quality,
+            model: quality === 'hd' ? 'gemini-nano-banana-3' : 'gemini-3.1-flash-lite-image',
+            status: apiError?.code === 'BILLING_REQUIRED' ? 'blocked_billing' : 'failed',
+            estimatedCostUsd: 0,
+            creditCharged: 0,
+            ownerFree: isOwner,
+          });
+        }
         setError({
           messageBn: apiError?.messageBn || 'সার্ভার থেকে সঠিক উত্তর পাওয়া যায়নি। আবার চেষ্টা করুন।',
           messageEn: apiError?.message || `Request failed with status ${response.status}.`,
@@ -276,7 +417,21 @@ export default function App() {
         return;
       }
 
-      setResult(body as AIImageResult);
+      const aiResult = body as AIImageResult;
+      if (user && user.emailVerified) {
+        void recordAiUsageLog({
+          uid: user.uid,
+          mode: activeMode.id,
+          quality,
+          model: aiResult.modelUsed || (quality === 'hd' ? 'gemini-nano-banana-3' : 'gemini-3.1-flash-lite-image'),
+          status: 'success',
+          estimatedCostUsd: quality === 'hd' ? 0.08 : 0.04,
+          creditCharged: isOwner ? 0 : creditCost,
+          ownerFree: isOwner,
+        });
+      }
+
+      setResult(aiResult);
     } catch (err) {
       if (err instanceof DOMException && err.name === 'AbortError') {
         return;
@@ -377,40 +532,104 @@ export default function App() {
     <div className="min-h-dvh flex flex-col bg-[#F5F6F8] text-[#111318]">
       <TopBar
         copy={copy}
+        activeView={activeView}
+        isOwner={isOwner}
+        isSignedIn={Boolean(user)}
         onSelectStudio={() => {
-          if (activeModeId === 'generate') handleSelectMode('background');
-          scrollToStudio();
+          setActiveView('studio');
+          window.setTimeout(() => scrollToStudio(), 40);
         }}
-        onSelectCreate={() => {
-          handleSelectMode('generate');
-          scrollToStudio();
+        onSelectWallet={() => {
+          setActiveView('wallet');
+          window.scrollTo({ top: 0, behavior: 'smooth' });
+        }}
+        onSelectAdmin={() => {
+          if (isOwner) {
+            setActiveView('admin');
+            window.scrollTo({ top: 0, behavior: 'smooth' });
+          }
         }}
         onJumpFeatures={() => {
-          document.getElementById('features')?.scrollIntoView({ behavior: 'smooth' });
+          setActiveView('studio');
+          window.setTimeout(() => {
+            document.getElementById('features')?.scrollIntoView({ behavior: 'smooth' });
+          }, 60);
         }}
         onTriggerUpload={handleTriggerUpload}
+        onSignIn={handleSignIn}
       />
 
       <main className="mx-auto w-full max-w-7xl flex-1 px-4 py-6 sm:px-6 sm:py-8 lg:px-8">
-        {/* Compact workspace intro + inline language switch */}
-        <section
-          ref={studioRef}
-          id="studio"
-          className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between pb-5 border-b border-[#E2E6EC]"
-        >
-          <div className="max-w-3xl">
-            <p className="text-xs font-medium text-[#6B7280]">{copy.heroEyebrow}</p>
-            <h1
-              className={`mt-1 font-display text-2xl sm:text-4xl font-bold text-[#111318] leading-[1.22] ${
-                language === 'en' ? 'tracking-tight' : 'tracking-normal'
+        {/* Compact mobile view switcher (desktop uses TopBar Zone 2) */}
+        <div className="mb-4 flex md:hidden items-center gap-1.5 rounded-xl border border-[#E2E6EC] bg-[#FFFFFF] p-1">
+          <button
+            type="button"
+            onClick={() => setActiveView('studio')}
+            className={`min-h-[38px] flex-1 rounded-lg px-2 text-xs font-semibold transition-colors cursor-pointer ${
+              activeView === 'studio' ? 'bg-[#111318] text-white' : 'text-[#4B5563]'
+            }`}
+          >
+            {copy.navStudio}
+          </button>
+          <button
+            type="button"
+            onClick={() => setActiveView('wallet')}
+            className={`min-h-[38px] flex-1 rounded-lg px-2 text-xs font-semibold transition-colors cursor-pointer ${
+              activeView === 'wallet' ? 'bg-[#111318] text-white' : 'text-[#4B5563]'
+            }`}
+          >
+            {copy.navWallet}
+          </button>
+          {isOwner ? (
+            <button
+              type="button"
+              onClick={() => setActiveView('admin')}
+              className={`min-h-[38px] flex-1 rounded-lg px-2 text-xs font-semibold transition-colors cursor-pointer ${
+                activeView === 'admin' ? 'bg-[#111318] text-white' : 'text-[#4B5563]'
               }`}
-              style={{ textWrap: 'balance' }}
             >
-              {copy.heroTitle}
-            </h1>
-            <p className="mt-2 max-w-2xl text-sm sm:text-base text-[#4B5563] leading-relaxed" style={{ textWrap: 'pretty' }}>
-              {copy.heroLead}
-            </p>
+              {copy.navAdmin}
+            </button>
+          ) : null}
+        </div>
+
+        {/* Account strip when signed in + inline language switch */}
+        <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
+          <div className="flex flex-wrap items-center gap-2 text-xs text-[#4B5563]">
+            {user ? (
+              <>
+                <span className="font-medium text-[#111318]">
+                  {user.displayName || user.email}
+                </span>
+                {isOwner ? (
+                  <span className="inline-flex items-center gap-1 font-semibold text-[#15803D]">
+                    <ShieldCheck className="h-3.5 w-3.5" aria-hidden="true" />
+                    {language === 'bn' ? 'Owner · ফ্রি অ্যাক্সেস' : 'Owner · Free Access'}
+                  </span>
+                ) : wallet ? (
+                  <button
+                    type="button"
+                    onClick={() => setActiveView('wallet')}
+                    className="inline-flex items-center gap-1 font-medium text-[#1D4ED8] hover:underline cursor-pointer"
+                  >
+                    <Wallet className="h-3.5 w-3.5" aria-hidden="true" />
+                    <span className="tabular-nums">
+                      {wallet.balance} {language === 'bn' ? 'ক্রেডিট' : 'Credits'}
+                    </span>
+                  </button>
+                ) : null}
+                <button
+                  type="button"
+                  onClick={handleSignOut}
+                  className="inline-flex items-center gap-1 text-[#6B7280] hover:text-[#111318] hover:underline cursor-pointer ml-1"
+                >
+                  <LogOut className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>{copy.signOutBtn}</span>
+                </button>
+              </>
+            ) : (
+              <span className="text-[#6B7280]">{copy.heroEyebrow}</span>
+            )}
           </div>
 
           <div
@@ -422,7 +641,7 @@ export default function App() {
               type="button"
               onClick={() => setLanguage('bn')}
               aria-pressed={language === 'bn'}
-              className={`min-h-[36px] rounded-md px-3 text-xs font-semibold transition-colors cursor-pointer ${
+              className={`min-h-[34px] rounded-md px-3 text-xs font-semibold transition-colors cursor-pointer ${
                 language === 'bn'
                   ? 'bg-[#111318] text-white'
                   : 'text-[#4B5563] hover:text-[#111318]'
@@ -434,7 +653,7 @@ export default function App() {
               type="button"
               onClick={() => setLanguage('en')}
               aria-pressed={language === 'en'}
-              className={`min-h-[36px] rounded-md px-3 text-xs font-semibold transition-colors cursor-pointer ${
+              className={`min-h-[34px] rounded-md px-3 text-xs font-semibold transition-colors cursor-pointer ${
                 language === 'en'
                   ? 'bg-[#111318] text-white'
                   : 'text-[#4B5563] hover:text-[#111318]'
@@ -443,31 +662,78 @@ export default function App() {
               EN
             </button>
           </div>
-        </section>
+        </div>
 
-        {/* Honest runtime connectivity / configuration notices */}
-        {!isOnline ? (
+        {authNotice ? (
           <div
             role="status"
-            className="mt-4 flex items-center gap-2.5 rounded-xl border border-[#FCD34D] bg-[#FFFBEB] px-4 py-3 text-sm text-[#92400E]"
+            className={`mb-4 rounded-xl border px-4 py-3 text-sm ${
+              authNotice.ok
+                ? 'border-[#BBF7D0] bg-[#F0FDF4] text-[#166534]'
+                : 'border-[#FECACA] bg-[#FEF2F2] text-[#991B1B]'
+            }`}
           >
-            <WifiOff className="h-4 w-4 shrink-0" aria-hidden="true" />
-            <span>{copy.offlineNotice}</span>
+            {authNotice.text}
           </div>
         ) : null}
 
-        {capabilities && !capabilities.configured ? (
-          <div
-            role="status"
-            className="mt-4 flex items-center gap-2.5 rounded-xl border border-[#FCD34D] bg-[#FFFBEB] px-4 py-3 text-sm text-[#92400E]"
-          >
-            <AlertTriangle className="h-4 w-4 shrink-0" aria-hidden="true" />
-            <span>{copy.keyMissingNotice}</span>
-          </div>
-        ) : null}
+        {activeView === 'wallet' ? (
+          <WalletView
+            language={language}
+            user={user}
+            authReady={authReady}
+            isOwner={isOwner}
+            onSignIn={handleSignIn}
+            onWalletUpdated={setWallet}
+          />
+        ) : activeView === 'admin' ? (
+          <AdminDashboardView language={language} isOwner={isOwner} />
+        ) : (
+          <>
+            {/* Compact workspace intro */}
+            <section
+              ref={studioRef}
+              id="studio"
+              className="pb-5 border-b border-[#E2E6EC]"
+            >
+              <div className="max-w-3xl">
+                <h1
+                  className={`font-display text-2xl sm:text-4xl font-bold text-[#111318] leading-[1.22] ${
+                    language === 'en' ? 'tracking-tight' : 'tracking-normal'
+                  }`}
+                  style={{ textWrap: 'balance' }}
+                >
+                  {copy.heroTitle}
+                </h1>
+                <p className="mt-2 max-w-2xl text-sm sm:text-base text-[#4B5563] leading-relaxed" style={{ textWrap: 'pretty' }}>
+                  {copy.heroLead}
+                </p>
+              </div>
+            </section>
 
-        {/* Core 2-column Studio Workspace (expansive desktop + thumb-friendly mobile) */}
-        <div className="mt-6 grid grid-cols-1 lg:grid-cols-12 gap-6 items-stretch">
+            {/* Honest runtime connectivity / configuration notices */}
+            {!isOnline ? (
+              <div
+                role="status"
+                className="mt-4 flex items-center gap-2.5 rounded-xl border border-[#FCD34D] bg-[#FFFBEB] px-4 py-3 text-sm text-[#92400E]"
+              >
+                <WifiOff className="h-4 w-4 shrink-0" aria-hidden="true" />
+                <span>{copy.offlineNotice}</span>
+              </div>
+            ) : null}
+
+            {capabilities && !capabilities.configured ? (
+              <div
+                role="status"
+                className="mt-4 flex items-center gap-2.5 rounded-xl border border-[#FCD34D] bg-[#FFFBEB] px-4 py-3 text-sm text-[#92400E]"
+              >
+                <AlertTriangle className="h-4 w-4 shrink-0" aria-hidden="true" />
+                <span>{copy.keyMissingNotice}</span>
+              </div>
+            ) : null}
+
+            {/* Core 2-column Studio Workspace (expansive desktop + thumb-friendly mobile) */}
+            <div className="mt-6 grid grid-cols-1 lg:grid-cols-12 gap-6 items-stretch">
           {/* Left Controls Rail */}
           <form
             onSubmit={handleSubmit}
@@ -674,6 +940,8 @@ export default function App() {
             scrollToStudio();
           }}
         />
+          </>
+        )}
       </main>
 
       <footer className="mt-10 border-t border-[#E2E6EC] bg-[#FFFFFF]">
